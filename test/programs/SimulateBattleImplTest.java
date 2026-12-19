@@ -1,0 +1,301 @@
+package programs;
+
+import com.battle.heroes.army.Army;
+import com.battle.heroes.army.Unit;
+import com.battle.heroes.army.programs.Program;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Random;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assertions.fail;
+
+class SimulateBattleImplTest {
+    private record Turn(Unit attacker, Unit target) {}
+
+    private final SimulateBattleImpl battle = new SimulateBattleImpl();
+    private final List<Turn> log = new ArrayList<>();
+
+    @BeforeEach
+    void captureLog() {
+        battle.setPrintBattleLog((attacker, target) -> log.add(new Turn(attacker, target)));
+    }
+
+    @Test
+    void noTurnsWhenEitherSideHasNoSurvivors() throws InterruptedException {
+        Fighter living = new Fighter("A", 5);
+        Fighter fallen = new Fighter("B", 9);
+        fallen.setAlive(false);
+
+        battle.simulate(army(), army(living));
+        battle.simulate(army(living), army());
+        battle.simulate(army(fallen), army(living));
+        battle.simulate(army(living), army(fallen));
+
+        assertTrue(log.isEmpty());
+    }
+
+    @Test
+    void strongerComputerOpensAndFinishesItsRemainingTurnsInStableOrder() throws InterruptedException {
+        Fighter player = new Fighter("P", 4);
+        player.setHealth(33);
+        Fighter first = new Fighter("C1", 12);
+        Fighter equalA = new Fighter("C2", 10);
+        Fighter equalB = new Fighter("C3", 10);
+        Fighter last = new Fighter("C4", 1);
+        Army computer = army(last, equalA, first, equalB);
+        for (Fighter attacker : List.of(first, equalA, equalB, last)) {
+            attacker.aimAt(player);
+        }
+        player.aimAt(first);
+
+        battle.simulate(army(player), computer);
+
+        assertEquals(List.of(new Turn(first, player), new Turn(player, first),
+                new Turn(equalA, player), new Turn(equalB, player), new Turn(last, player)), log);
+        assertFalse(player.isAlive());
+        assertEquals(List.of(last, equalA, first, equalB), computer.getUnits());
+    }
+
+    @Test
+    void equalInitiativeFavorsPlayerAndLastDeathEndsRoundImmediately() throws InterruptedException {
+        Fighter player = new Fighter("P", 5);
+        Fighter reserve = new Fighter("R", 2);
+        Fighter opponent = new Fighter("C", 5);
+        player.aimAt(opponent);
+
+        battle.simulate(army(reserve, player), army(opponent));
+
+        assertEquals(List.of(new Turn(player, opponent)), log);
+        assertFalse(opponent.isAlive());
+    }
+
+    @Test
+    void deathBeforeTurnDoesNotWasteTheSidesNextMove() throws InterruptedException {
+        Fighter a = new Fighter("A", 18);
+        Fighter b = new Fighter("B", 12);
+        Fighter c = new Fighter("C", 3);
+        Fighter x = new Fighter("X", 17);
+        Fighter y = new Fighter("Y", 5);
+        a.aimAt(x);
+        y.aimAt(b);
+        c.aimAt(y);
+
+        battle.simulate(army(c, b, a), army(y, x));
+
+        assertEquals(List.of(new Turn(a, x), new Turn(y, b), new Turn(c, y)), log);
+    }
+
+    @Test
+    void initiativeIsRecomputedBetweenRounds() throws InterruptedException {
+        Fighter a = new Fighter("A", 9);
+        Fighter b = new Fighter("B", 2);
+        Fighter enemy = new Fighter("C", 7);
+        a.setHealth(8);
+        enemy.setHealth(21);
+        a.aimAt(enemy);
+        enemy.aimAt(a);
+        b.act(() -> {
+            b.hit(enemy);
+            b.setBaseAttack(10);
+            return enemy;
+        });
+
+        battle.simulate(army(a, b), army(enemy));
+
+        assertEquals(List.of(new Turn(a, enemy), new Turn(enemy, a),
+                new Turn(b, enemy), new Turn(b, enemy)), log);
+        assertEquals(1, a.getHealth());
+    }
+
+    @Test
+    void threeRoundsEndOnTheLastHitWithoutRetaliation() throws InterruptedException {
+        Fighter a = new Fighter("A", 4);
+        Fighter b = new Fighter("B", 3);
+        a.setHealth(10);
+        b.setHealth(12);
+        a.aimAt(b);
+        b.aimAt(a);
+
+        battle.simulate(army(a), army(b));
+
+        Turn hit = new Turn(a, b);
+        Turn reply = new Turn(b, a);
+        assertEquals(List.of(hit, reply, hit, reply, hit), log);
+        assertEquals(4, a.getHealth());
+        assertFalse(b.isAlive());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void simultaneousDeathsLeaveOnlySurvivorsInTheQueue(boolean hasReserve) throws InterruptedException {
+        Fighter a = new Fighter("A", 9);
+        Fighter b = new Fighter("B", 2);
+        Fighter x = new Fighter("X", 8);
+        Fighter y = new Fighter("Y", 1);
+        a.act(() -> {
+            a.setHealth(0);
+            a.setAlive(false);
+            return a.hit(x);
+        });
+        if (hasReserve) {
+            y.aimAt(b);
+        }
+
+        battle.simulate(hasReserve ? army(a, b) : army(a), army(x, y));
+
+        Turn first = new Turn(a, x);
+        assertEquals(hasReserve ? List.of(first, new Turn(y, b)) : List.of(first), log);
+        assertTrue(y.isAlive());
+    }
+
+    @Test
+    void logsSkippedTurnsImmediatelyAndStopsAfterAFullStalemate() throws InterruptedException {
+        Fighter a = new Fighter("A", 9);
+        Fighter b = new Fighter("B", 7);
+        a.act(() -> {
+            assertTrue(log.isEmpty(), "После безрезультатного раунда начался новый");
+            return null;
+        });
+        b.act(() -> {
+            assertEquals(List.of(new Turn(a, null)), log);
+            return b; // Игровая программа возвращает самого бойца, если пути нет.
+        });
+
+        battle.simulate(army(a), army(b));
+
+        assertEquals(List.of(new Turn(a, null), new Turn(b, b)), log);
+    }
+
+    @Test
+    void skippedTurnsDoNotCancelTheRestOfTheRound() throws InterruptedException {
+        Fighter a = new Fighter("A", 9);
+        Fighter b = new Fighter("B", 2);
+        Fighter enemy = new Fighter("C", 7);
+        a.act(() -> null);
+        enemy.act(() -> null);
+        b.aimAt(enemy);
+
+        battle.simulate(army(a, b), army(enemy));
+
+        assertEquals(List.of(new Turn(a, null), new Turn(enemy, null), new Turn(b, enemy)), log);
+    }
+
+    @Test
+    void anInterruptedAttackPropagatesWithoutLoggingAnIncompleteTurn() {
+        Fighter a = new Fighter("A", 8);
+        Fighter b = new Fighter("B", 6);
+        InterruptedException interrupted = new InterruptedException("Стоп");
+        a.act(() -> { throw interrupted; });
+
+        assertSame(interrupted, assertThrows(InterruptedException.class,
+                () -> battle.simulate(army(a), army(b))));
+        assertTrue(log.isEmpty());
+    }
+
+    @ParameterizedTest
+    @ValueSource(ints = {64, 512, 4096})
+    void largeRoundDoesNotRescanOrReorderBothArmiesAfterEachCasualty(int size) throws InterruptedException {
+        Fighter[] players = new Fighter[size];
+        Fighter[] enemies = new Fighter[size];
+        for (int i = 0; i < size; i++) {
+            players[i] = new Fighter("P" + i, i + 1);
+            enemies[i] = new Fighter("C" + i, i + 1);
+            players[i].setHealth(i + 2);
+            players[i].aimAt(enemies[i]);
+            enemies[i].aimAt(players[i]);
+        }
+
+        Random random = new Random(42);
+        battle.simulate(shuffledArmy(players, random), shuffledArmy(enemies, random));
+
+        // Старший противник погибает до своего хода, все остальные действуют ровно раз.
+        assertEquals(2 * size - 1, log.size());
+        long reads = 0;
+        for (int i = 0; i < size; i++) {
+            int turn = 2 * (size - 1 - i);
+            assertSame(players[i], log.get(turn).attacker());
+            if (i < size - 1) {
+                assertSame(enemies[i], log.get(turn - 1).attacker());
+            }
+            reads += players[i].reads + enemies[i].reads;
+        }
+        // Считаем обращения к статусу и атаке вместо замера времени конкретной машины.
+        int n = 2 * size;
+        int levels = Integer.SIZE - Integer.numberOfLeadingZeros(n);
+        assertTrue(reads < 8L * n * levels, "Слишком много обращений к юнитам за раунд — " + reads);
+    }
+
+    private static Army army(Unit... units) {
+        return new Army(List.of(units));
+    }
+
+    private static Army shuffledArmy(Unit[] units, Random random) {
+        List<Unit> order = new ArrayList<>(List.of(units));
+        Collections.shuffle(order, random);
+        return new Army(order);
+    }
+
+    @FunctionalInterface
+    private interface Attack {
+        Unit execute() throws InterruptedException;
+    }
+
+    private static final class Fighter extends Unit {
+        private int reads;
+
+        Fighter(String name, int attack) {
+            super(name, "Knight", 1, attack, 1, "Melee", Map.of(), Map.of(), 0, 0);
+            act(() -> fail("Неожиданный ход " + name));
+        }
+
+        void aimAt(Fighter target) {
+            act(() -> hit(target));
+        }
+
+        Fighter hit(Fighter target) {
+            assertTrue(target.isAlive(), "Повторная атака погибшего юнита");
+            target.setHealth(target.getHealth() - getBaseAttack());
+            target.setAlive(target.getHealth() > 0);
+            return target;
+        }
+
+        void act(Attack action) {
+            setProgram(new Program(this, null, null, null) {
+                @Override
+                public Unit attack() throws InterruptedException {
+                    assertTrue(unit.isAlive(), "Погибший юнит получил ход");
+                    return action.execute();
+                }
+            });
+        }
+
+        @Override
+        public int getBaseAttack() {
+            reads++;
+            return super.getBaseAttack();
+        }
+
+        @Override
+        public boolean isAlive() {
+            reads++;
+            return super.isAlive();
+        }
+
+        @Override
+        public String toString() {
+            return getName();
+        }
+    }
+}
