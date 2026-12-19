@@ -1,0 +1,113 @@
+package programs;
+
+import com.battle.heroes.army.Army;
+import com.battle.heroes.army.Unit;
+import com.battle.heroes.army.programs.computer.ComputerArcherProgram;
+import com.battle.heroes.army.programs.computer.ComputerKnightProgram;
+import com.battle.heroes.army.programs.computer.ComputerPikemanProgram;
+import com.battle.heroes.army.programs.computer.ComputerSwordsmanProgram;
+import com.battle.heroes.army.programs.user.UserArcherProgram;
+import com.battle.heroes.army.programs.user.UserKnightProgram;
+import com.battle.heroes.army.programs.user.UserPikemanProgram;
+import com.battle.heroes.army.programs.user.UserSwordsmanProgram;
+import com.battle.heroes.util.GameSpeedUtil;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.CsvSource;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Настоящие программы из библиотеки курса с отключёнными задержками анимации. */
+class HeroesIntegrationTest {
+    @ParameterizedTest
+    @CsvSource({"Knight,30,5,50", "Swordsman,20,4,40", "Pikeman,15,3,30", "Archer,10,2,20"})
+    void realProgramsCanFinishADuel(String type, int hp, int attack, int price)
+            throws InterruptedException {
+        Unit player = new Unit(type + " 1", type, hp, attack, price,
+                type.equals("Archer") ? "Ranged combat" : "Close combat",
+                Map.of(), Map.of(), 26, 20);
+        Army left = new GeneratePresetImpl().generate(List.of(player), price);
+        Army right = new Army(List.of(player));
+        Unit computer = left.getUnits().get(0);
+        GameSpeedUtil speed = new GameSpeedUtil(0);
+        var targets = new SuitableForAttackUnitsFinderImpl();
+        var paths = new UnitTargetPathFinderImpl();
+        switch (type) {
+            case "Archer" -> {
+                player.setProgram(new UserArcherProgram(player, right, left, speed));
+                computer.setProgram(new ComputerArcherProgram(computer, left, right, speed));
+            }
+            case "Knight" -> {
+                player.setProgram(new UserKnightProgram(player, right, left, speed, targets, paths));
+                computer.setProgram(new ComputerKnightProgram(computer, left, right, speed, targets, paths));
+            }
+            case "Pikeman" -> {
+                player.setProgram(new UserPikemanProgram(player, right, left, speed, targets, paths));
+                computer.setProgram(new ComputerPikemanProgram(computer, left, right, speed, targets, paths));
+            }
+            case "Swordsman" -> {
+                player.setProgram(new UserSwordsmanProgram(player, right, left, speed, targets, paths));
+                computer.setProgram(new ComputerSwordsmanProgram(computer, left, right, speed, targets, paths));
+            }
+            default -> throw new AssertionError(type);
+        }
+
+        List<Unit> turns = new ArrayList<>();
+        SimulateBattleImpl battle = new SimulateBattleImpl();
+        battle.setPrintBattleLog((actor, target) -> {
+            boolean playerTurn = turns.size() % 2 == 0;
+            assertSame(playerTurn ? player : computer, actor);
+            assertSame(playerTurn ? computer : player, target);
+            turns.add(actor);
+        });
+        battle.simulate(right, left);
+
+        int winningHits = (hp + attack - 1) / attack;
+        assertEquals(winningHits * 2 - 1, turns.size());
+        assertTrue(player.isAlive());
+        assertEquals(hp - (winningHits - 1) * attack, player.getHealth());
+        assertFalse(computer.isAlive());
+        assertEquals(26, player.getxCoordinate());
+        assertEquals(20, player.getyCoordinate());
+        assertEquals(2, computer.getxCoordinate());
+        assertEquals(0, computer.getyCoordinate());
+    }
+
+    @Test
+    void twoDenseCornerFormationsFinishWithOneWinner() throws InterruptedException {
+        var targets = new SuitableForAttackUnitsFinderImpl();
+        var paths = new UnitTargetPathFinderImpl();
+        GameSpeedUtil speed = new GameSpeedUtil(0);
+        Army left = square(false);
+        Army right = square(true);
+        for (Unit u : left.getUnits()) {
+            u.setProgram(new ComputerKnightProgram(u, left, right, speed, targets, paths));
+        }
+        for (Unit u : right.getUnits()) {
+            u.setProgram(new UserKnightProgram(u, right, left, speed, targets, paths));
+        }
+        SimulateBattleImpl battle = new SimulateBattleImpl();
+        battle.simulate(right, left);
+        boolean playerAlive = right.getUnits().stream().anyMatch(Unit::isAlive);
+        boolean computerAlive = left.getUnits().stream().anyMatch(Unit::isAlive);
+        assertTrue(playerAlive ^ computerAlive);
+    }
+
+    private static Army square(boolean right) {
+        Army result = new Army();
+        for (int i = 0; i < 4; i++) {
+            int x = i / 2;
+            int y = i % 2;
+            result.getUnits().add(new Unit("Knight " + (i + 1), "Knight", 30, 5, 50,
+                    "Close combat", Map.of(), Map.of(), right ? 26 - x : x, right ? 20 - y : y));
+        }
+        return result;
+    }
+}

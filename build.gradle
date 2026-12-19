@@ -14,11 +14,11 @@ sourceSets {
 def apiName = 'heroes_task_lib-1.0-SNAPSHOT.jar'
 def localApi = file("libs/$apiName")
 def apiFile = layout.buildDirectory.file("api/$apiName")
-def apiSha = '37c8e16e7bb808a6bf4b4d6456e42f808ff431844e63c0e3dfd73ae244dbc2d8'
+def librarySha256 = '37c8e16e7bb808a6bf4b4d6456e42f808ff431844e63c0e3dfd73ae244dbc2d8'
 def taskUrl = new URI('https://lms.skillfactory.ru/asset-v1:skillfactory+MIFIDEV-1sem+JUN2025+type@asset+block@Проект_студента.zip').toASCIIString()
 
 def prepareApi = tasks.register('prepareApi') {
-    inputs.property('sha256', apiSha)
+    inputs.property('sha256', librarySha256)
     inputs.files(fileTree('libs') { include apiName })
     outputs.file(apiFile)
     doLast {
@@ -41,7 +41,7 @@ def prepareApi = tasks.register('prepareApi') {
                 }
             }
         }
-        if (!api || MessageDigest.getInstance('SHA-256').digest(api).encodeHex().toString() != apiSha) {
+        if (!api || MessageDigest.getInstance('SHA-256').digest(api).encodeHex().toString() != librarySha256) {
             throw new GradleException("Не удалось проверить $apiName. Поместите оригинал из задания в libs/.")
         }
         apiFile.get().asFile.bytes = api
@@ -61,7 +61,7 @@ tasks.withType(JavaCompile).configureEach {
     options.encoding = 'UTF-8'
 }
 
-test {
+tasks.withType(Test).configureEach {
     useJUnitPlatform()
     testLogging { events 'failed', 'skipped' }
 }
@@ -72,12 +72,16 @@ jar {
     reproducibleFileOrder = true
 }
 
-tasks.register('verifyPlugin') {
-    dependsOn jar
-    inputs.file(jar.archiveFile)
-    doLast {
-        if (jar.archiveFile.get().asFile.bytes != file('heroes-algorithms.jar').bytes) {
-            throw new GradleException('Обновите heroes-algorithms.jar в корне после изменения исходников.')
-        }
-    }
+// Для второй проверки исключаем build/classes/java/main из пути загрузки классов.
+// Компиляторы разных JDK могут выпускать побайтно отличающиеся .class для --release 17.
+def verifyPlugin = tasks.register('verifyPlugin', Test) {
+    group = 'verification'
+    description = 'Запускает те же тесты против готового JAR из корня репозитория.'
+    dependsOn testClasses
+    shouldRunAfter test
+    testClassesDirs = sourceSets.test.output.classesDirs
+    classpath = sourceSets.test.output + files('heroes-algorithms.jar') + configurations.testRuntimeClasspath
+    systemProperty 'expectedPlugin', file('heroes-algorithms.jar').absolutePath
 }
+
+check.dependsOn verifyPlugin
