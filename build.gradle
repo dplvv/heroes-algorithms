@@ -1,0 +1,83 @@
+import java.security.MessageDigest
+import java.util.zip.ZipInputStream
+
+plugins { id 'java' }
+
+repositories { mavenCentral() }
+
+sourceSets {
+    main.java.srcDirs = ['src']
+    test.java.srcDirs = ['test']
+}
+
+// В игре API уже есть. Для компиляции нужен только один файл из архива студента.
+def apiName = 'heroes_task_lib-1.0-SNAPSHOT.jar'
+def localApi = file("libs/$apiName")
+def apiFile = layout.buildDirectory.file("api/$apiName")
+def apiSha = '37c8e16e7bb808a6bf4b4d6456e42f808ff431844e63c0e3dfd73ae244dbc2d8'
+def taskUrl = new URI('https://lms.skillfactory.ru/asset-v1:skillfactory+MIFIDEV-1sem+JUN2025+type@asset+block@Проект_студента.zip').toASCIIString()
+
+def prepareApi = tasks.register('prepareApi') {
+    inputs.property('sha256', apiSha)
+    inputs.files(fileTree('libs') { include apiName })
+    outputs.file(apiFile)
+    doLast {
+        byte[] api
+        if (localApi.isFile()) {
+            api = localApi.bytes
+        } else {
+            if (gradle.startParameter.offline) {
+                throw new GradleException("Скопируйте $apiName из задания в libs/ или запустите сборку без --offline.")
+            }
+            def connection = new URI(taskUrl).toURL().openConnection()
+            connection.connectTimeout = 15000
+            connection.readTimeout = 30000
+            new ZipInputStream(connection.inputStream).withCloseable { archive ->
+                for (def entry = archive.nextEntry; entry != null; entry = archive.nextEntry) {
+                    if (entry.name == "heroes_student_task/libs/$apiName") {
+                        api = archive.readNBytes(1024 * 1024)
+                        break
+                    }
+                }
+            }
+        }
+        if (!api || MessageDigest.getInstance('SHA-256').digest(api).encodeHex().toString() != apiSha) {
+            throw new GradleException("Не удалось проверить $apiName. Поместите оригинал из задания в libs/.")
+        }
+        apiFile.get().asFile.bytes = api
+    }
+}
+
+dependencies {
+    def gameApi = files(apiFile).builtBy(prepareApi)
+    compileOnly gameApi
+    testImplementation gameApi
+    testImplementation 'org.junit.jupiter:junit-jupiter:5.11.4'
+    testRuntimeOnly 'org.junit.platform:junit-platform-launcher:1.11.4'
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+}
+
+test {
+    useJUnitPlatform()
+    testLogging { events 'failed', 'skipped' }
+}
+
+jar {
+    archiveFileName = 'heroes-algorithms.jar'
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
+
+tasks.register('verifyPlugin') {
+    dependsOn jar
+    inputs.file(jar.archiveFile)
+    doLast {
+        if (jar.archiveFile.get().asFile.bytes != file('heroes-algorithms.jar').bytes) {
+            throw new GradleException('Обновите heroes-algorithms.jar в корне после изменения исходников.')
+        }
+    }
+}
