@@ -3,12 +3,14 @@ package programs;
 import com.battle.heroes.army.Unit;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedList;
 import java.util.List;
 import java.util.Map;
+import java.util.Random;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -117,6 +119,71 @@ class SuitableForAttackUnitsFinderImplTest {
         assertEquals(List.of(front.get(0)), finder.getSuitableUnits(rows, true));
         front.get(20).setAlive(false);
         assertEquals(List.of(archer, front.get(0)), finder.getSuitableUnits(rows, true));
+    }
+
+    @Test
+    void threeRowsMatchFullBoardSearchAtEveryOccupancy() {
+        Random random = new Random(19122026L);
+        List<Integer> positions = new ArrayList<>();
+        for (int i = 0; i < 63; i++) {
+            positions.add(i);
+        }
+        for (boolean left : List.of(true, false)) {
+            for (int trial = 0; trial < 512; trial++) {
+                int alive = trial % 64;
+                Collections.shuffle(positions, random);
+                List<List<Unit>> rows = List.of(new ArrayList<>(), new ArrayList<>(), new ArrayList<>());
+                boolean[][] occupied = new boolean[27][21];
+                for (int i = 0; i < positions.size(); i++) {
+                    int row = positions.get(i) / 21;
+                    int x = (left ? 0 : 24) + row;
+                    int y = positions.get(i) % 21;
+                    Unit fighter = unit(x, y);
+                    fighter.setAlive(i < alive);
+                    rows.get(row).add(fighter);
+                    occupied[x][y] = fighter.isAlive();
+                }
+
+                boolean[][] reachable = searchFromCentre(occupied);
+                List<Unit> expected = new ArrayList<>();
+                for (List<Unit> row : rows) {
+                    for (Unit fighter : row) {
+                        int x = fighter.getxCoordinate();
+                        int y = fighter.getyCoordinate();
+                        int neighbour = y + (left ? -1 : 1);
+                        boolean covered = neighbour >= 0 && neighbour < 21 && occupied[x][neighbour];
+                        if (fighter.isAlive() && reachable[x][y] && !covered) {
+                            expected.add(fighter);
+                        }
+                    }
+                }
+                assertEquals(expected, finder.getSuitableUnits(rows, left),
+                        "left=" + left + ", trial=" + trial + ", alive=" + alive);
+            }
+        }
+    }
+
+    // Эталон обходит всё поле в глубину. В занятую клетку можно прийти, но нельзя пройти сквозь неё.
+    private static boolean[][] searchFromCentre(boolean[][] occupied) {
+        record Cell(int x, int y) {}
+        boolean[][] seen = new boolean[27][21];
+        ArrayDeque<Cell> stack = new ArrayDeque<>();
+        stack.push(new Cell(13, 10));
+        seen[13][10] = true;
+        while (!stack.isEmpty()) {
+            Cell cell = stack.pop();
+            for (int x = Math.max(0, cell.x() - 1); x <= Math.min(26, cell.x() + 1); x++) {
+                for (int y = Math.max(0, cell.y() - 1); y <= Math.min(20, cell.y() + 1); y++) {
+                    if (!seen[x][y]) {
+                        seen[x][y] = true;
+                        if (!occupied[x][y]) {
+                            stack.push(new Cell(x, y));
+                        }
+                    }
+                }
+            }
+        }
+        return seen;
     }
 
     private static Unit unit(int x, int y) {
