@@ -34,6 +34,23 @@ class UnitTargetPathFinderImplTest {
     }
 
     @Test
+    void everyPairOnAnEmptyBoardHasTheMinimumNumberOfSteps() {
+        List<Unit> cells = new ArrayList<>(WIDTH * HEIGHT);
+        for (int x = 0; x < WIDTH; x++) {
+            for (int y = 0; y < HEIGHT; y++) {
+                cells.add(unit(x, y));
+            }
+        }
+        for (Unit start : cells) {
+            for (Unit end : cells) {
+                int dx = Math.abs(start.getxCoordinate() - end.getxCoordinate());
+                int dy = Math.abs(start.getyCoordinate() - end.getyCoordinate());
+                verify(start, end, List.of(), Math.max(dx, dy));
+            }
+        }
+    }
+
+    @Test
     void usesOnlyTheDirectRouteWhenTheBoardIsClear() {
         Unit start = unit(0, 0);
         Unit end = unit(26, 20);
