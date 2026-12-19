@@ -5,6 +5,7 @@ import com.battle.heroes.army.Unit;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -32,14 +33,53 @@ class GeneratePresetImplTest {
 
     @Test
     void fullPresetAttainsBothUpperBoundsRegardlessOfInputOrder() {
-        List<Unit> models = catalog();
-        Army army = generator.generate(models, 1500);
-        assertEquals(1500, army.getPoints());
-        assertEquals(Map.of("Knight", 11, "Swordsman", 11, "Pikeman", 11, "Archer", 9),
-                checkLimits(army, 1500));
-        assertEquals(150, army.getUnits().stream().mapToInt(Unit::getBaseAttack).sum());
-        assertEquals(805, army.getUnits().stream().mapToInt(Unit::getHealth).sum());
-        assertEquals("Archer", models.get(0).getUnitType());
+        assertEquals(24, verifyOrders(new ArrayList<>(catalog()), 0));
+    }
+
+    private int verifyOrders(List<Unit> models, int fixed) {
+        if (fixed == models.size()) {
+            List<Unit> before = List.copyOf(models);
+            Army army = generator.generate(models, 1500);
+            assertEquals(before, models);
+            assertEquals(1500, army.getPoints());
+            assertEquals(Map.of("Knight", 11, "Swordsman", 11, "Pikeman", 11, "Archer", 9),
+                    checkLimits(army, 1500));
+            assertEquals(150, army.getUnits().stream().mapToInt(Unit::getBaseAttack).sum());
+            assertEquals(805, army.getUnits().stream().mapToInt(Unit::getHealth).sum());
+            return 1;
+        }
+        int orders = 0;
+        for (int i = fixed; i < models.size(); i++) {
+            Collections.swap(models, fixed, i);
+            orders += verifyOrders(models, fixed + 1);
+            Collections.swap(models, fixed, i);
+        }
+        return orders;
+    }
+
+    @Test
+    void noAffordableCompositionBeatsThePresetOnAttackOrHealth() {
+        Army army = generator.generate(catalog(), 1500);
+        int bestAttack = 0;
+        int bestHealth = 0;
+        // Полный перебор по игровым характеристикам не использует приоритеты генератора.
+        for (int knights = 0; knights <= 11; knights++) {
+            for (int swords = 0; swords <= 11; swords++) {
+                for (int pikes = 0; pikes <= 11; pikes++) {
+                    for (int archers = 0; archers <= 11; archers++) {
+                        int cost = 50 * knights + 40 * swords + 30 * pikes + 20 * archers;
+                        if (cost <= 1500) {
+                            int attack = 5 * knights + 4 * swords + 3 * pikes + 2 * archers;
+                            int health = 30 * knights + 20 * swords + 15 * pikes + 10 * archers;
+                            bestAttack = Math.max(bestAttack, attack);
+                            bestHealth = Math.max(bestHealth, health);
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(bestAttack, army.getUnits().stream().mapToInt(Unit::getBaseAttack).sum());
+        assertEquals(bestHealth, army.getUnits().stream().mapToInt(Unit::getHealth).sum());
     }
 
     @Test
