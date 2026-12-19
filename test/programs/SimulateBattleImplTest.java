@@ -193,6 +193,37 @@ class SimulateBattleImplTest {
     }
 
     @Test
+    void onePointOfDamagePerRoundKeepsTheBattleGoingThroughRepeatedSkips() throws InterruptedException {
+        Fighter player = new Fighter("P", 1);
+        Fighter[] enemies = new Fighter[42];
+        int health = 30;
+        for (int i = 0; i < enemies.length; i++) {
+            Fighter enemy = new Fighter("C" + i, 1);
+            enemy.setHealth(health);
+            enemy.act(() -> null);
+            enemies[i] = enemy;
+        }
+        int[] hits = {0};
+        player.act(() -> player.hit(enemies[hits[0]++ / health]));
+
+        battle.simulate(army(player), army(enemies));
+
+        // Игрок бьёт первым. В раунде гибели противник уже не записывает пропуск.
+        int rounds = enemies.length * health;
+        assertEquals(rounds, hits[0]);
+        int event = 0;
+        for (int round = 0; round < rounds; round++) {
+            assertEquals(new Turn(player, enemies[round / health]), log.get(event++));
+            int firstAlive = (round + 1) / health;
+            for (int i = firstAlive; i < enemies.length; i++) {
+                assertEquals(new Turn(enemies[i], null), log.get(event++));
+            }
+        }
+        assertEquals(event, log.size());
+        assertFalse(enemies[enemies.length - 1].isAlive());
+    }
+
+    @Test
     void anInterruptedAttackPropagatesWithoutLoggingAnIncompleteTurn() {
         Fighter a = new Fighter("A", 8);
         Fighter b = new Fighter("B", 6);
