@@ -22,6 +22,7 @@ import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -63,15 +64,20 @@ class HeroesIntegrationTest {
         List<Unit> turns = new ArrayList<>();
         SimulateBattleImpl battle = new SimulateBattleImpl();
         battle.setPrintBattleLog((actor, target) -> {
-            boolean playerTurn = turns.size() % 2 == 0;
-            assertSame(playerTurn ? player : computer, actor);
-            assertSame(playerTurn ? computer : player, target);
+            if (target == null) {
+                assertFalse(computer.isAlive());
+                assertSame(player, actor);
+            } else {
+                boolean playerTurn = turns.size() % 2 == 0;
+                assertSame(playerTurn ? player : computer, actor);
+                assertSame(playerTurn ? computer : player, target);
+            }
             turns.add(actor);
         });
         battle.simulate(right, left);
 
         int winningHits = (hp + attack - 1) / attack;
-        assertEquals(winningHits * 2 - 1, turns.size());
+        assertEquals(winningHits * 2, turns.size());
         assertTrue(player.isAlive());
         assertEquals(hp - (winningHits - 1) * attack, player.getHealth());
         assertFalse(computer.isAlive());
@@ -98,16 +104,53 @@ class HeroesIntegrationTest {
         List<Unit> turns = new ArrayList<>();
         SimulateBattleImpl battle = new SimulateBattleImpl();
         battle.setPrintBattleLog((actor, target) -> {
-            assertSame(actor == archer ? knight : archer, target);
+            if (turns.size() == actions) {
+                assertSame(archer, actor);
+                assertNull(target);
+            } else {
+                assertSame(actor == archer ? knight : archer, target);
+            }
             turns.add(actor);
         });
 
         battle.simulate(player, computer);
 
-        assertEquals(List.of(archer, knight, archer).subList(0, actions), turns);
+        assertEquals(actions + 1, turns.size());
+        assertEquals(List.of(archer, knight, archer).subList(0, actions), turns.subList(0, actions));
         assertEquals(playerHp - 5 * (actions / 2), archer.getHealth());
         assertTrue(archer.isAlive());
         assertFalse(knight.isAlive());
+    }
+
+    @Test
+    void knightGetsAnotherAttackAfterKillingTheWaitingSwordsman() throws InterruptedException {
+        Unit knight = new Unit("P", "Knight", 30, 5, 50, "Close combat",
+                Map.of(), Map.of(), 24, 10);
+        Unit sword = new Unit("S", "Swordsman", 20, 4, 40, "Close combat",
+                Map.of(), Map.of(), 2, 10);
+        Unit pike = new Unit("L", "Pikeman", 15, 3, 30, "Close combat",
+                Map.of(), Map.of(), 1, 10);
+        Army player = new Army(List.of(knight));
+        Army computer = new Army(List.of(sword, pike));
+        GameSpeedUtil speed = new GameSpeedUtil(0);
+        var targets = new SuitableForAttackUnitsFinderImpl();
+        var paths = new UnitTargetPathFinderImpl();
+        knight.setProgram(new UserKnightProgram(knight, player, computer, speed, targets, paths));
+        sword.setProgram(new ComputerSwordsmanProgram(sword, computer, player, speed, targets, paths));
+        pike.setProgram(new ComputerPikemanProgram(pike, computer, player, speed, targets, paths));
+
+        SimulateBattleImpl battle = new SimulateBattleImpl();
+        List<String> moves = new ArrayList<>();
+        battle.setPrintBattleLog((actor, target) ->
+                moves.add(actor.getName() + ">" + (target == null ? "-" : target.getName())));
+        battle.simulate(player, computer);
+
+        assertEquals(List.of("P>S", "S>P", "L>P", "P>S", "S>P", "L>P", "P>S", "S>P", "L>P",
+                "P>S", "P>L", "L>P", "P>L", "L>P", "P>L", "P>-"), moves);
+        assertEquals(3, knight.getHealth());
+        assertTrue(knight.isAlive());
+        assertFalse(sword.isAlive());
+        assertFalse(pike.isAlive());
     }
 
     @ParameterizedTest

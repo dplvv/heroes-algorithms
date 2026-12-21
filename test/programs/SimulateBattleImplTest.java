@@ -47,7 +47,7 @@ class SimulateBattleImplTest {
     }
 
     @Test
-    void playerOpensAgainstStrongerComputerWhichFinishesItsTurnsInStableOrder() throws InterruptedException {
+    void playerOpensAndTheQueueResolvesTiesInGameOrder() throws InterruptedException {
         Fighter player = new Fighter("P", 4);
         player.setHealth(33);
         Fighter first = new Fighter("C1", 12);
@@ -64,26 +64,30 @@ class SimulateBattleImplTest {
         battle.simulate(army(player), computer);
 
         assertEquals(List.of(new Turn(player, first), new Turn(first, player),
-                new Turn(equalA, player), new Turn(equalB, player), new Turn(last, player)), log);
+                new Turn(equalB, player), new Turn(equalA, player), new Turn(last, player),
+                new Turn(first, null), new Turn(equalB, null),
+                new Turn(equalA, null), new Turn(last, null)), log);
         assertFalse(player.isAlive());
         assertEquals(List.of(last, equalA, first, equalB), computer.getUnits());
     }
 
     @Test
-    void equalInitiativeFavorsPlayerAndLastDeathEndsRoundImmediately() throws InterruptedException {
+    void lastWaitingOpponentDiesAndTheSurvivorsFinishTheirQueue() throws InterruptedException {
         Fighter player = new Fighter("P", 5);
         Fighter reserve = new Fighter("R", 2);
         Fighter opponent = new Fighter("C", 5);
         player.aimAt(opponent);
+        reserve.act(() -> null);
 
         battle.simulate(army(reserve, player), army(opponent));
 
-        assertEquals(List.of(new Turn(player, opponent)), log);
+        assertEquals(List.of(new Turn(player, opponent), new Turn(player, null),
+                new Turn(reserve, null)), log);
         assertFalse(opponent.isAlive());
     }
 
     @Test
-    void deathBeforeTurnDoesNotWasteTheSidesNextMove() throws InterruptedException {
+    void bothQueuesRestartWithPlayerWhenAWaitingUnitDies() throws InterruptedException {
         Fighter a = new Fighter("A", 18);
         Fighter b = new Fighter("B", 12);
         Fighter c = new Fighter("C", 3);
@@ -95,7 +99,43 @@ class SimulateBattleImplTest {
 
         battle.simulate(army(c, b, a), army(y, x));
 
-        assertEquals(List.of(new Turn(a, x), new Turn(y, b), new Turn(c, y)), log);
+        assertEquals(List.of(new Turn(a, x), new Turn(a, null), new Turn(y, b),
+                new Turn(c, y), new Turn(c, null)), log);
+    }
+
+    @Test
+    void killingAUnitThatHasMovedDoesNotGiveTheAttackerARepeat() throws InterruptedException {
+        Fighter first = new Fighter("P1", 5);
+        Fighter second = new Fighter("P2", 4);
+        Fighter enemy = new Fighter("C", 2);
+        first.act(() -> null);
+        second.aimAt(enemy);
+        enemy.act(() -> null);
+
+        battle.simulate(army(second, first), army(enemy));
+
+        // Противник уже ходил. В следующем раунде у обоих победителей нет целей.
+        assertEquals(List.of(new Turn(first, null), new Turn(enemy, null), new Turn(second, enemy),
+                new Turn(first, null), new Turn(second, null)), log);
+    }
+
+    @Test
+    void aRebuiltQueueMayChangeTheFirstFighterAmongEquals() throws InterruptedException {
+        Fighter first = new Fighter("P0", 5);
+        Fighter middle = new Fighter("P1", 5);
+        Fighter last = new Fighter("P2", 5);
+        Fighter x = new Fighter("C0", 3);
+        Fighter y = new Fighter("C1", 1);
+        first.act(() -> null);
+        x.act(() -> null);
+        last.aimAt(y);
+        middle.aimAt(x);
+
+        battle.simulate(army(first, middle, last), army(x, y));
+
+        assertEquals(List.of(new Turn(first, null), new Turn(x, null), new Turn(last, y),
+                new Turn(middle, x), new Turn(last, null), new Turn(first, null),
+                new Turn(last, null), new Turn(middle, null)), log);
     }
 
     @Test
@@ -108,6 +148,9 @@ class SimulateBattleImplTest {
         a.aimAt(enemy);
         enemy.aimAt(a);
         b.act(() -> {
+            if (!enemy.isAlive()) {
+                return null;
+            }
             b.hit(enemy);
             b.setBaseAttack(10);
             return enemy;
@@ -116,7 +159,7 @@ class SimulateBattleImplTest {
         battle.simulate(army(a, b), army(enemy));
 
         assertEquals(List.of(new Turn(a, enemy), new Turn(enemy, a),
-                new Turn(b, enemy), new Turn(b, enemy)), log);
+                new Turn(b, enemy), new Turn(b, enemy), new Turn(b, null), new Turn(a, null)), log);
         assertEquals(1, a.getHealth());
     }
 
@@ -133,7 +176,7 @@ class SimulateBattleImplTest {
 
         Turn hit = new Turn(a, b);
         Turn reply = new Turn(b, a);
-        assertEquals(List.of(hit, reply, hit, reply, hit), log);
+        assertEquals(List.of(hit, reply, hit, reply, hit, new Turn(a, null)), log);
         assertEquals(4, a.getHealth());
         assertFalse(b.isAlive());
     }
@@ -150,14 +193,15 @@ class SimulateBattleImplTest {
             a.setAlive(false);
             return a.hit(x);
         });
-        if (hasReserve) {
-            y.aimAt(b);
-        }
+        y.act(() -> hasReserve && b.isAlive() ? y.hit(b) : null);
+        b.act(() -> null);
 
         battle.simulate(hasReserve ? army(a, b) : army(a), army(x, y));
 
         Turn first = new Turn(a, x);
-        assertEquals(hasReserve ? List.of(first, new Turn(y, b)) : List.of(first), log);
+        assertEquals(hasReserve
+                ? List.of(first, new Turn(b, null), new Turn(y, b), new Turn(y, null))
+                : List.of(first, new Turn(y, null)), log);
         assertTrue(y.isAlive());
     }
 
@@ -165,12 +209,12 @@ class SimulateBattleImplTest {
     void bothArmiesCanMissAndAttackAgainInTheNextRound() throws InterruptedException {
         Fighter a = new Fighter("A", 2);
         Fighter b = new Fighter("B", 5);
-        a.act(() -> log.isEmpty() ? null : a.hit(b));
+        a.act(() -> log.isEmpty() || !b.isAlive() ? null : a.hit(b));
         b.act(() -> null);
 
         battle.simulate(army(a), army(b));
 
-        assertEquals(List.of(new Turn(a, null), new Turn(b, null), new Turn(a, b)), log);
+        assertEquals(List.of(new Turn(a, null), new Turn(b, null), new Turn(a, b), new Turn(a, null)), log);
         assertFalse(b.isAlive());
     }
 
@@ -180,12 +224,13 @@ class SimulateBattleImplTest {
         Fighter player = new Fighter("P", 1);
         Fighter computer = new Fighter("C", 7);
         int[] turns = {0};
-        player.act(() -> ++turns[0] <= skips ? null : player.hit(computer));
+        player.act(() -> ++turns[0] <= skips || !computer.isAlive() ? null : player.hit(computer));
         computer.act(() -> null);
 
         battle.simulate(army(player), army(computer));
 
-        assertEquals(2 * skips + 1, log.size());
+        assertEquals(2 * skips + 2, log.size());
+        assertEquals(new Turn(player, null), log.get(2 * skips + 1));
         for (int round = 0; round < skips; round++) {
             assertEquals(new Turn(player, null), log.get(2 * round));
             assertEquals(new Turn(computer, null), log.get(2 * round + 1));
@@ -201,11 +246,12 @@ class SimulateBattleImplTest {
         Fighter computer = new Fighter("C", 1);
         int[] turns = {0};
         player.act(() -> player);
-        computer.act(() -> ++turns[0] <= 65 ? null : computer.hit(player));
+        computer.act(() -> ++turns[0] <= 65 || !player.isAlive() ? null : computer.hit(player));
 
         battle.simulate(army(player), army(computer));
 
-        assertEquals(132, log.size());
+        assertEquals(133, log.size());
+        assertEquals(new Turn(computer, null), log.get(132));
         assertEquals(new Turn(player, player), log.get(130));
         assertEquals(new Turn(computer, player), log.get(131));
         assertFalse(player.isAlive());
@@ -227,10 +273,11 @@ class SimulateBattleImplTest {
 
         battle.simulate(army(a), army(b));
 
-        assertEquals(2 * interval, turns[0]);
-        assertEquals(4 * interval - 1, log.size());
+        assertEquals(2 * interval + 1, turns[0]);
+        assertEquals(4 * interval, log.size());
         assertEquals(new Turn(b, b), log.get(1));
-        assertEquals(new Turn(a, b), log.get(log.size() - 1));
+        assertEquals(new Turn(a, b), log.get(log.size() - 2));
+        assertEquals(new Turn(a, null), log.get(log.size() - 1));
         assertFalse(b.isAlive());
     }
 
@@ -263,13 +310,13 @@ class SimulateBattleImplTest {
         Fighter inactive = new Fighter("C", 5);
         Fighter active = new Fighter("C", 2);
         inactive.setProgram(null);
-        player.act(() -> player.hit(inactive.isAlive() ? inactive : active));
+        player.act(() -> !active.isAlive() ? null : player.hit(inactive.isAlive() ? inactive : active));
         active.act(() -> null);
 
         battle.simulate(army(player), army(inactive, active));
 
         assertEquals(List.of(new Turn(player, inactive), new Turn(active, null),
-                new Turn(player, active)), log);
+                new Turn(player, active), new Turn(player, null)), log);
     }
 
     @Test
@@ -283,36 +330,38 @@ class SimulateBattleImplTest {
 
         battle.simulate(army(a, b), army(enemy));
 
-        assertEquals(List.of(new Turn(a, null), new Turn(enemy, null), new Turn(b, enemy)), log);
+        assertEquals(List.of(new Turn(a, null), new Turn(enemy, null), new Turn(b, enemy),
+                new Turn(a, null), new Turn(b, null)), log);
     }
 
     @Test
-    void onePointOfDamagePerRoundKeepsTheBattleGoingThroughRepeatedSkips() throws InterruptedException {
+    void eachLethalHitOnAWaitingEnemyKeepsThePlayerInTheQueue() throws InterruptedException {
         Fighter player = new Fighter("P", 1);
         Fighter[] enemies = new Fighter[42];
         int health = 30;
         for (int i = 0; i < enemies.length; i++) {
-            Fighter enemy = new Fighter("C" + i, 1);
+            Fighter enemy = new Fighter("C" + i, enemies.length - i);
             enemy.setHealth(health);
             enemy.act(() -> null);
             enemies[i] = enemy;
         }
+        int total = enemies.length * health;
         int[] hits = {0};
-        player.act(() -> player.hit(enemies[hits[0]++ / health]));
+        player.act(() -> hits[0] == total ? null : player.hit(enemies[hits[0]++ / health]));
 
         battle.simulate(army(player), army(enemies));
 
-        // Игрок бьёт первым. В раунде гибели противник уже не записывает пропуск.
-        int rounds = enemies.length * health;
-        assertEquals(rounds, hits[0]);
+        assertEquals(total, hits[0]);
         int event = 0;
-        for (int round = 0; round < rounds; round++) {
-            assertEquals(new Turn(player, enemies[round / health]), log.get(event++));
-            int firstAlive = (round + 1) / health;
-            for (int i = firstAlive; i < enemies.length; i++) {
-                assertEquals(new Turn(enemies[i], null), log.get(event++));
+        for (int hit = 0; hit < total; hit++) {
+            assertEquals(new Turn(player, enemies[hit / health]), log.get(event++));
+            if ((hit + 1) % health != 0) {
+                for (int i = hit / health; i < enemies.length; i++) {
+                    assertEquals(new Turn(enemies[i], null), log.get(event++));
+                }
             }
         }
+        assertEquals(new Turn(player, null), log.get(event++));
         assertEquals(event, log.size());
         assertFalse(enemies[enemies.length - 1].isAlive());
     }
@@ -331,7 +380,7 @@ class SimulateBattleImplTest {
 
     @ParameterizedTest
     @ValueSource(ints = {64, 512, 4096})
-    void largeRoundDoesNotRescanOrReorderBothArmiesAfterEachCasualty(int size) throws InterruptedException {
+    void largeBattleDoesNotRescanBothArmiesOnOrdinaryTurns(int size) throws InterruptedException {
         Fighter[] players = new Fighter[size];
         Fighter[] enemies = new Fighter[size];
         for (int i = 0; i < size; i++) {
@@ -345,17 +394,21 @@ class SimulateBattleImplTest {
         Random random = new Random(42);
         battle.simulate(shuffledArmy(players, random), shuffledArmy(enemies, random));
 
-        // Старший противник погибает до своего хода, все остальные действуют ровно раз.
-        assertEquals(2 * size - 1, log.size());
+        // Первый удар вызывает пересчёт. Все прочие противники гибнут уже после хода.
+        assertEquals(3 * size, log.size());
+        int event = 0;
+        assertEquals(new Turn(players[size - 1], enemies[size - 1]), log.get(event++));
+        assertEquals(new Turn(players[size - 1], null), log.get(event++));
+        for (int i = size - 2; i >= 0; i--) {
+            assertEquals(new Turn(enemies[i], players[i]), log.get(event++));
+            assertEquals(new Turn(players[i], enemies[i]), log.get(event++));
+        }
         long reads = 0;
-        for (int i = 0; i < size; i++) {
-            int turn = 2 * (size - 1 - i);
-            assertSame(players[i], log.get(turn).attacker());
-            if (i < size - 1) {
-                assertSame(enemies[i], log.get(turn - 1).attacker());
-            }
+        for (int i = size - 1; i >= 0; i--) {
+            assertEquals(new Turn(players[i], null), log.get(event++));
             reads += players[i].reads + enemies[i].reads;
         }
+        assertEquals(log.size(), event);
         // Считаем обращения к статусу и атаке вместо замера времени конкретной машины.
         int n = 2 * size;
         int levels = Integer.SIZE - Integer.numberOfLeadingZeros(n);
@@ -386,7 +439,7 @@ class SimulateBattleImplTest {
         }
 
         void aimAt(Fighter target) {
-            act(() -> hit(target));
+            act(() -> target.isAlive() ? hit(target) : null);
         }
 
         Fighter hit(Fighter target) {
