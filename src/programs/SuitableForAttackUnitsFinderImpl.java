@@ -19,69 +19,41 @@ public class SuitableForAttackUnitsFinderImpl implements SuitableForAttackUnitsF
 
         // Игра передаёт ряды в порядке возрастания x. Бит y обозначает живого бойца.
         int[] occupied = new int[unitsByRow.size()];
-        int x = 0;
+        int rowIndex = 0;
         for (List<Unit> row : unitsByRow) {
             if (row != null) {
                 for (Unit unit : row) {
-                    if (present(unit)) {
-                        occupied[x] |= 1 << unit.getyCoordinate();
-                    }
+                    occupied[rowIndex] |= positionMask(unit);
                 }
             }
-            x++;
+            rowIndex++;
         }
-        int front = isLeftArmyTarget ? occupied.length - 1 : 0;
-        int[] reachable = exposedCells(occupied, front);
-        x = 0;
+
+        // Прикрывает только боец с тем же y в соседнем ряду со стороны противника.
+        // У левой армии это x + 1, у правой — x - 1. Передний ряд всегда открыт.
+        int direction = isLeftArmyTarget ? 1 : -1;
+        rowIndex = 0;
         for (List<Unit> row : unitsByRow) {
-            // Слева прикрывает сосед y-1, справа — y+1. Сдвиг помечает прикрытые позиции.
-            int covered = isLeftArmyTarget ? occupied[x] << 1 : occupied[x] >>> 1;
-            int eligible = reachable[x] & ~covered;
+            int adjacent = rowIndex + direction;
+            int covered = adjacent >= 0 && adjacent < occupied.length ? occupied[adjacent] : 0;
             if (row != null) {
                 for (Unit unit : row) {
-                    if (present(unit) && (eligible & (1 << unit.getyCoordinate())) != 0) {
+                    int bit = positionMask(unit);
+                    if (bit != 0 && (covered & bit) == 0) {
                         targets.add(unit);
                     }
                 }
             }
-            x++;
+            rowIndex++;
         }
         return targets;
     }
 
-    // Из свободного центра поля можно войти в любую клетку переднего ряда.
-    // Дальше идём только по свободным клеткам, но отмечаем и первых встреченных бойцов.
-    private static int[] exposedCells(int[] occupied, int front) {
-        int[] seen = new int[occupied.length];
-        int[] queue = new int[occupied.length * HEIGHT];
-        int tail = 0;
-        for (int y = 0; y < HEIGHT; y++) {
-            seen[front] |= 1 << y;
-            if ((occupied[front] & (1 << y)) == 0) {
-                queue[tail++] = front * HEIGHT + y;
-            }
+    private static int positionMask(Unit unit) {
+        if (unit == null || !unit.isAlive()) {
+            return 0;
         }
-        for (int head = 0; head < tail; head++) {
-            int x = queue[head] / HEIGHT;
-            int y = queue[head] % HEIGHT;
-            for (int nx = Math.max(0, x - 1); nx <= Math.min(occupied.length - 1, x + 1); nx++) {
-                for (int ny = Math.max(0, y - 1); ny <= Math.min(HEIGHT - 1, y + 1); ny++) {
-                    int bit = 1 << ny;
-                    if ((seen[nx] & bit) != 0) {
-                        continue;
-                    }
-                    seen[nx] |= bit;
-                    if ((occupied[nx] & bit) == 0) {
-                        queue[tail++] = nx * HEIGHT + ny;
-                    }
-                }
-            }
-        }
-        return seen;
-    }
-
-    private static boolean present(Unit unit) {
-        return unit != null && unit.isAlive()
-                && unit.getyCoordinate() >= 0 && unit.getyCoordinate() < HEIGHT;
+        int y = unit.getyCoordinate();
+        return y >= 0 && y < HEIGHT ? 1 << y : 0;
     }
 }

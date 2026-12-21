@@ -14,6 +14,7 @@ import com.battle.heroes.util.GameSpeedUtil;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.CsvSource;
+import org.junit.jupiter.params.provider.ValueSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -107,6 +108,36 @@ class HeroesIntegrationTest {
         assertEquals(playerHp - 5 * (actions / 2), archer.getHealth());
         assertTrue(archer.isAlive());
         assertFalse(knight.isAlive());
+    }
+
+    @ParameterizedTest
+    @ValueSource(booleans = {true, false})
+    void realKnightCanOnlyStrikeTheFrontOfThreeAlignedEnemies(boolean targetLeft)
+            throws InterruptedException {
+        Unit attacker = knightAt(targetLeft ? 24 : 2);
+        Unit front = knightAt(targetLeft ? 2 : 24);
+        Unit middle = knightAt(targetLeft ? 1 : 25);
+        Unit rear = knightAt(targetLeft ? 0 : 26);
+        Army own = new Army(List.of(attacker));
+        Army enemies = new Army(List.of(rear, middle, front));
+        GameSpeedUtil speed = new GameSpeedUtil(0);
+        var targets = new SuitableForAttackUnitsFinderImpl();
+        var paths = new UnitTargetPathFinderImpl();
+        attacker.setProgram(targetLeft
+                ? new UserKnightProgram(attacker, own, enemies, speed, targets, paths)
+                : new ComputerKnightProgram(attacker, own, enemies, speed, targets, paths));
+
+        assertSame(front, attacker.getProgram().attack());
+        assertFalse(front.isAlive());
+        assertSame(middle, attacker.getProgram().attack());
+        assertFalse(middle.isAlive());
+        assertSame(rear, attacker.getProgram().attack());
+        assertFalse(rear.isAlive());
+    }
+
+    private static Unit knightAt(int x) {
+        return new Unit("Knight " + x, "Knight", 5, 5, 50, "Close combat",
+                Map.of(), Map.of(), x, 10);
     }
 
     @Test
