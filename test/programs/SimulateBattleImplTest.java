@@ -174,40 +174,86 @@ class SimulateBattleImplTest {
         assertFalse(b.isAlive());
     }
 
+    @ParameterizedTest
+    @ValueSource(ints = {63, 64, 65, 10_000})
+    void delayedFirstHitEndsBattleOnlyWhenTheOpponentDies(int skips) throws InterruptedException {
+        Fighter player = new Fighter("P", 1);
+        Fighter computer = new Fighter("C", 7);
+        int[] turns = {0};
+        player.act(() -> ++turns[0] <= skips ? null : player.hit(computer));
+        computer.act(() -> null);
+
+        battle.simulate(army(player), army(computer));
+
+        assertEquals(2 * skips + 1, log.size());
+        for (int round = 0; round < skips; round++) {
+            assertEquals(new Turn(player, null), log.get(2 * round));
+            assertEquals(new Turn(computer, null), log.get(2 * round + 1));
+        }
+        assertEquals(new Turn(player, computer), log.get(2 * skips));
+        assertTrue(player.isAlive());
+        assertFalse(computer.isAlive());
+    }
+
     @Test
-    void resumeAfterSkippedRoundsAndResetIdleCounterOnDamage() throws InterruptedException {
+    void computerCanWinAfterBothSidesSkipManyRounds() throws InterruptedException {
+        Fighter player = new Fighter("P", 9);
+        Fighter computer = new Fighter("C", 1);
+        int[] turns = {0};
+        player.act(() -> player);
+        computer.act(() -> ++turns[0] <= 65 ? null : computer.hit(player));
+
+        battle.simulate(army(player), army(computer));
+
+        assertEquals(132, log.size());
+        assertEquals(new Turn(player, player), log.get(130));
+        assertEquals(new Turn(computer, player), log.get(131));
+        assertFalse(player.isAlive());
+        assertTrue(computer.isAlive());
+    }
+
+    @Test
+    void longPausesBeforeAndBetweenSuccessfulHits() throws InterruptedException {
         Fighter a = new Fighter("A", 1);
         Fighter b = new Fighter("B", 7);
         b.setHealth(2);
         int[] turns = {0};
-        a.act(() -> ++turns[0] % 41 == 0 ? a.hit(b) : null);
+        int interval = 101;
+        a.act(() -> ++turns[0] % interval == 0 ? a.hit(b) : null);
         b.act(() -> {
-            assertEquals(new Turn(a, turns[0] % 41 == 0 ? b : null), log.get(log.size() - 1));
+            assertEquals(new Turn(a, turns[0] % interval == 0 ? b : null), log.get(log.size() - 1));
             return b; // Игровая программа возвращает самого бойца, если пути нет.
         });
 
         battle.simulate(army(a), army(b));
 
-        assertEquals(82, turns[0]);
-        assertEquals(163, log.size());
+        assertEquals(2 * interval, turns[0]);
+        assertEquals(4 * interval - 1, log.size());
         assertEquals(new Turn(b, b), log.get(1));
-        assertEquals(new Turn(a, b), log.get(162));
+        assertEquals(new Turn(a, b), log.get(log.size() - 1));
         assertFalse(b.isAlive());
     }
 
     @Test
-    void permanentlyBlockedProgramsStopAfterConsecutiveEmptyRounds() throws InterruptedException {
+    void callerCanInterruptProgramsThatAlwaysSkip() {
         Fighter a = new Fighter("A", 9);
         Fighter b = new Fighter("B", 7);
-        a.act(() -> {
-            assertTrue(log.size() < 128, "Бесконечные пропуски ходов");
-            return null;
-        });
+        a.act(() -> null);
         b.act(() -> b);
+        battle.setPrintBattleLog((actor, target) -> {
+            log.add(new Turn(actor, target));
+            assertTrue(log.size() <= 201, "После прерывания начался ещё один ход");
+            if (log.size() == 201) {
+                Thread.currentThread().interrupt();
+            }
+        });
 
-        battle.simulate(army(a), army(b));
-
-        assertEquals(128, log.size());
+        try {
+            assertThrows(InterruptedException.class, () -> battle.simulate(army(a), army(b)));
+        } finally {
+            Thread.interrupted();
+        }
+        assertEquals(201, log.size());
         assertTrue(a.isAlive() && b.isAlive());
     }
 

@@ -141,6 +141,28 @@ class HeroesIntegrationTest {
     }
 
     @Test
+    void everyExposedPresetUnitIsReachableFromTheOpenField() {
+        List<Unit> types = new ArrayList<>();
+        for (String type : List.of("Knight", "Swordsman", "Pikeman", "Archer")) {
+            types.add(new Unit(type, type, 10, 2, 20, "Close combat",
+                    Map.of(), Map.of(), 0, 0));
+        }
+        // Заполняем все 44 места. При меньшем бюджете клетки могут только освободиться.
+        List<Unit> defenders = new GeneratePresetImpl().generate(types, 44 * 20).getUnits();
+        assertEquals(44, defenders.size());
+        var paths = new UnitTargetPathFinderImpl();
+        for (Unit target : defenders) {
+            // Снимаем только непосредственное прикрытие, оставляя все прочие препятствия.
+            List<Unit> obstacles = defenders.stream()
+                    .filter(u -> u.getxCoordinate() != target.getxCoordinate() + 1
+                            || u.getyCoordinate() != target.getyCoordinate())
+                    .toList();
+            assertFalse(paths.getTargetPath(knightAt(24), target, obstacles).isEmpty(),
+                    "Нет пути к " + target.getName());
+        }
+    }
+
+    @Test
     void twoDenseCornerFormationsFinishWithOneWinner() throws InterruptedException {
         var targets = new SuitableForAttackUnitsFinderImpl();
         var paths = new UnitTargetPathFinderImpl();

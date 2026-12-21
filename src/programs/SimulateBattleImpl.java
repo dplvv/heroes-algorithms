@@ -14,9 +14,6 @@ import java.util.Set;
 
 /** Программы юнитов наносят урон. Симулятор управляет очередями и журналом. */
 public class SimulateBattleImpl implements SimulateBattle {
-    // Защита от программ, которые бесконечно пропускают ход, даже если обе армии живы.
-    private static final int MAX_IDLE_ROUNDS = 64;
-
     // Игра устанавливает это поле по имени через reflection.
     private PrintBattleLog printBattleLog;
 
@@ -28,11 +25,7 @@ public class SimulateBattleImpl implements SimulateBattle {
     public void simulate(Army playerArmy, Army computerArmy) throws InterruptedException {
         Side player = new Side(playerArmy);
         Side computer = new Side(computerArmy);
-        int idleRounds = 0;
         while (player.beginRound() && computer.beginRound()) {
-            long initialHealth = player.remainingHealth() + computer.remainingHealth();
-            int initialCount = player.active.size() + computer.active.size();
-
             // Атака задаёт порядок только внутри армии. Каждый раунд открывает игрок.
             while (player.hasTurn() || computer.hasTurn()) {
                 if (player.hasTurn() && !takeTurn(player, computer)) {
@@ -42,19 +35,15 @@ public class SimulateBattleImpl implements SimulateBattle {
                     return;
                 }
             }
-
-            // Пропуск всего раунда возможен и в продолжающемся бою.
-            boolean unchanged = initialCount == player.active.size() + computer.active.size()
-                    && initialHealth == player.remainingHealth() + computer.remainingHealth();
-            idleRounds = unchanged ? idleRounds + 1 : 0;
-            if (idleRounds == MAX_IDLE_ROUNDS) {
-                return;
-            }
         }
     }
 
     /** Возвращает true, пока в обеих армиях есть участники боя. */
     private boolean takeTurn(Side current, Side other) throws InterruptedException {
+        // Даже если обе программы пропускают ходы без ожидания, бой можно прервать.
+        if (Thread.interrupted()) {
+            throw new InterruptedException("Симуляция боя прервана");
+        }
         Unit attacker = current.next();
         Unit target = attacker.getProgram().attack();
         if (printBattleLog != null) {
@@ -106,16 +95,6 @@ public class SimulateBattleImpl implements SimulateBattle {
 
         Unit next() {
             return queue.get(index++);
-        }
-
-        long remainingHealth() {
-            long total = 0;
-            for (Unit unit : queue) {
-                if (unit.isAlive()) {
-                    total += unit.getHealth();
-                }
-            }
-            return total;
         }
     }
 }
