@@ -80,6 +80,35 @@ class HeroesIntegrationTest {
         assertEquals(0, computer.getyCoordinate());
     }
 
+    @ParameterizedTest
+    @CsvSource({"5,2,1", "6,4,3"})
+    void archerOpensEveryRoundAgainstStrongerKnight(int playerHp, int computerHp, int actions)
+            throws InterruptedException {
+        Unit archer = new Unit("P", "Archer", playerHp, 2, 20, "Ranged combat",
+                Map.of(), Map.of(), 24, 5);
+        Unit knight = new Unit("C", "Knight", computerHp, 5, 50, "Close combat",
+                Map.of(), Map.of(), 2, 5);
+        Army player = new Army(List.of(archer));
+        Army computer = new Army(List.of(knight));
+        GameSpeedUtil speed = new GameSpeedUtil(0);
+        archer.setProgram(new UserArcherProgram(archer, player, computer, speed));
+        knight.setProgram(new ComputerKnightProgram(knight, computer, player, speed,
+                new SuitableForAttackUnitsFinderImpl(), new UnitTargetPathFinderImpl()));
+        List<Unit> turns = new ArrayList<>();
+        SimulateBattleImpl battle = new SimulateBattleImpl();
+        battle.setPrintBattleLog((actor, target) -> {
+            assertSame(actor == archer ? knight : archer, target);
+            turns.add(actor);
+        });
+
+        battle.simulate(player, computer);
+
+        assertEquals(List.of(archer, knight, archer).subList(0, actions), turns);
+        assertEquals(playerHp - 5 * (actions / 2), archer.getHealth());
+        assertTrue(archer.isAlive());
+        assertFalse(knight.isAlive());
+    }
+
     @Test
     void twoDenseCornerFormationsFinishWithOneWinner() throws InterruptedException {
         var targets = new SuitableForAttackUnitsFinderImpl();

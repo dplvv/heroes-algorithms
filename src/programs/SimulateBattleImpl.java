@@ -6,11 +6,17 @@ import com.battle.heroes.army.programs.PrintBattleLog;
 import com.battle.heroes.army.programs.SimulateBattle;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
+import java.util.IdentityHashMap;
 import java.util.List;
+import java.util.Set;
 
 /** Программы юнитов наносят урон. Симулятор управляет очередями и журналом. */
 public class SimulateBattleImpl implements SimulateBattle {
+    // Защита от программ, которые бесконечно пропускают ход, даже если обе армии живы.
+    private static final int MAX_IDLE_ROUNDS = 64;
+
     // Игра устанавливает это поле по имени через reflection.
     private PrintBattleLog printBattleLog;
 
@@ -22,41 +28,46 @@ public class SimulateBattleImpl implements SimulateBattle {
     public void simulate(Army playerArmy, Army computerArmy) throws InterruptedException {
         Side player = new Side(playerArmy);
         Side computer = new Side(computerArmy);
+        int idleRounds = 0;
         while (player.beginRound() && computer.beginRound()) {
-            long initialHealth = player.health + computer.health;
-            Side current = player.topAttack() >= computer.topAttack() ? player : computer;
-            Side other = current == player ? computer : player;
+            long initialHealth = player.remainingHealth() + computer.remainingHealth();
+            int initialCount = player.active.size() + computer.active.size();
 
-            while (current.alive > 0 && other.alive > 0) {
-                Unit attacker = current.next();
-                if (attacker == null) {
-                    if (!other.hasTurn()) {
-                        break;
-                    }
-                } else {
-                    Unit target = attacker.getProgram().attack();
-                    if (printBattleLog != null) {
-                        printBattleLog.printBattleLog(attacker, target);
-                    }
-                    // Программы игры обозначают пропуск через null или ссылку на самого атакующего.
-                    if (!attacker.isAlive()) {
-                        current.alive--;
-                    }
-                    if (target != null && target != attacker && !target.isAlive()) {
-                        other.alive--;
-                    }
+            // Атака задаёт порядок только внутри армии. Каждый раунд открывает игрок.
+            while (player.hasTurn() || computer.hasTurn()) {
+                if (player.hasTurn() && !takeTurn(player, computer)) {
+                    return;
                 }
-                Side previous = current;
-                current = other;
-                other = previous;
+                if (computer.hasTurn() && !takeTurn(computer, player)) {
+                    return;
+                }
             }
 
-            // Участники возвращаются на исходные клетки. Без урона и потерь возможен тупик.
-            if (player.alive == 0 || computer.alive == 0
-                    || player.remainingHealth() + computer.remainingHealth() == initialHealth) {
+            // Пропуск всего раунда возможен и в продолжающемся бою.
+            boolean unchanged = initialCount == player.active.size() + computer.active.size()
+                    && initialHealth == player.remainingHealth() + computer.remainingHealth();
+            idleRounds = unchanged ? idleRounds + 1 : 0;
+            if (idleRounds == MAX_IDLE_ROUNDS) {
                 return;
             }
         }
+    }
+
+    /** Возвращает true, пока в обеих армиях есть участники боя. */
+    private boolean takeTurn(Side current, Side other) throws InterruptedException {
+        Unit attacker = current.next();
+        Unit target = attacker.getProgram().attack();
+        if (printBattleLog != null) {
+            printBattleLog.printBattleLog(attacker, target);
+        }
+        if (!attacker.isAlive()) {
+            current.active.remove(attacker);
+        }
+        // При пропуске программа может вернуть null или самого атакующего.
+        if (target != null && target != attacker && !target.isAlive()) {
+            other.active.remove(target);
+        }
+        return !current.active.isEmpty() && !other.active.isEmpty();
     }
 
     private static final class Side {
@@ -64,14 +75,14 @@ public class SimulateBattleImpl implements SimulateBattle {
                 Comparator.comparingInt(Unit::getBaseAttack).reversed();
 
         private final List<Unit> queue = new ArrayList<>();
+        // Удаление по ссылке не затрагивает одноимённых бойцов или цели без программы.
+        private final Set<Unit> active = Collections.newSetFromMap(new IdentityHashMap<>());
         private int index;
-        private int alive;
-        private long health;
 
         Side(Army army) {
             if (army != null && army.getUnits() != null) {
                 for (Unit unit : army.getUnits()) {
-                    if (unit != null && unit.isAlive() && unit.getProgram() != null) {
+                    if (unit != null && unit.isAlive() && unit.getProgram() != null && active.add(unit)) {
                         queue.add(unit);
                     }
                 }
@@ -81,14 +92,8 @@ public class SimulateBattleImpl implements SimulateBattle {
         boolean beginRound() {
             queue.removeIf(unit -> !unit.isAlive());
             queue.sort(ORDER);
-            alive = queue.size();
-            health = remainingHealth();
             index = 0;
-            return alive > 0;
-        }
-
-        int topAttack() {
-            return queue.get(0).getBaseAttack();
+            return !queue.isEmpty();
         }
 
         boolean hasTurn() {
@@ -100,7 +105,7 @@ public class SimulateBattleImpl implements SimulateBattle {
         }
 
         Unit next() {
-            return hasTurn() ? queue.get(index++) : null;
+            return queue.get(index++);
         }
 
         long remainingHealth() {

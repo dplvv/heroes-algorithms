@@ -47,10 +47,11 @@ class SimulateBattleImplTest {
     }
 
     @Test
-    void strongerComputerOpensAndFinishesItsRemainingTurnsInStableOrder() throws InterruptedException {
+    void playerOpensAgainstStrongerComputerWhichFinishesItsTurnsInStableOrder() throws InterruptedException {
         Fighter player = new Fighter("P", 4);
         player.setHealth(33);
         Fighter first = new Fighter("C1", 12);
+        first.setHealth(5);
         Fighter equalA = new Fighter("C2", 10);
         Fighter equalB = new Fighter("C3", 10);
         Fighter last = new Fighter("C4", 1);
@@ -62,7 +63,7 @@ class SimulateBattleImplTest {
 
         battle.simulate(army(player), computer);
 
-        assertEquals(List.of(new Turn(first, player), new Turn(player, first),
+        assertEquals(List.of(new Turn(player, first), new Turn(first, player),
                 new Turn(equalA, player), new Turn(equalB, player), new Turn(last, player)), log);
         assertFalse(player.isAlive());
         assertEquals(List.of(last, equalA, first, equalB), computer.getUnits());
@@ -161,21 +162,68 @@ class SimulateBattleImplTest {
     }
 
     @Test
-    void logsSkippedTurnsImmediatelyAndStopsAfterAFullStalemate() throws InterruptedException {
-        Fighter a = new Fighter("A", 9);
+    void bothArmiesCanMissAndAttackAgainInTheNextRound() throws InterruptedException {
+        Fighter a = new Fighter("A", 2);
+        Fighter b = new Fighter("B", 5);
+        a.act(() -> log.isEmpty() ? null : a.hit(b));
+        b.act(() -> null);
+
+        battle.simulate(army(a), army(b));
+
+        assertEquals(List.of(new Turn(a, null), new Turn(b, null), new Turn(a, b)), log);
+        assertFalse(b.isAlive());
+    }
+
+    @Test
+    void resumeAfterSkippedRoundsAndResetIdleCounterOnDamage() throws InterruptedException {
+        Fighter a = new Fighter("A", 1);
         Fighter b = new Fighter("B", 7);
-        a.act(() -> {
-            assertTrue(log.isEmpty(), "После безрезультатного раунда начался новый");
-            return null;
-        });
+        b.setHealth(2);
+        int[] turns = {0};
+        a.act(() -> ++turns[0] % 41 == 0 ? a.hit(b) : null);
         b.act(() -> {
-            assertEquals(List.of(new Turn(a, null)), log);
+            assertEquals(new Turn(a, turns[0] % 41 == 0 ? b : null), log.get(log.size() - 1));
             return b; // Игровая программа возвращает самого бойца, если пути нет.
         });
 
         battle.simulate(army(a), army(b));
 
-        assertEquals(List.of(new Turn(a, null), new Turn(b, b)), log);
+        assertEquals(82, turns[0]);
+        assertEquals(163, log.size());
+        assertEquals(new Turn(b, b), log.get(1));
+        assertEquals(new Turn(a, b), log.get(162));
+        assertFalse(b.isAlive());
+    }
+
+    @Test
+    void permanentlyBlockedProgramsStopAfterConsecutiveEmptyRounds() throws InterruptedException {
+        Fighter a = new Fighter("A", 9);
+        Fighter b = new Fighter("B", 7);
+        a.act(() -> {
+            assertTrue(log.size() < 128, "Бесконечные пропуски ходов");
+            return null;
+        });
+        b.act(() -> b);
+
+        battle.simulate(army(a), army(b));
+
+        assertEquals(128, log.size());
+        assertTrue(a.isAlive() && b.isAlive());
+    }
+
+    @Test
+    void killingAnInactiveTargetCannotEliminateAnotherFighter() throws InterruptedException {
+        Fighter player = new Fighter("P", 4);
+        Fighter inactive = new Fighter("C", 5);
+        Fighter active = new Fighter("C", 2);
+        inactive.setProgram(null);
+        player.act(() -> player.hit(inactive.isAlive() ? inactive : active));
+        active.act(() -> null);
+
+        battle.simulate(army(player), army(inactive, active));
+
+        assertEquals(List.of(new Turn(player, inactive), new Turn(active, null),
+                new Turn(player, active)), log);
     }
 
     @Test
